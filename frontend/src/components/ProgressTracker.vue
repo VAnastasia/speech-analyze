@@ -32,10 +32,15 @@
         </div>
         <span class="progress-pct">{{ progress }}%</span>
       </div>
+      <p v-if="staleNotice" class="stale-notice">{{ staleNotice }}</p>
 
       <div v-if="status === 'error'" class="error-block">
         <p class="error-block__title">Произошла ошибка</p>
-        <pre class="error-block__msg">{{ errorMsg }}</pre>
+        <p class="error-block__summary">{{ errorSummary }}</p>
+        <details v-if="errorMsg" class="error-block__details">
+          <summary>Технические детали</summary>
+          <pre class="error-block__msg">{{ errorMsg }}</pre>
+        </details>
         <button class="btn btn--primary" @click="router.push('/')">Назад</button>
       </div>
     </div>
@@ -55,7 +60,43 @@ const status = ref('pending')
 const progress = ref(0)
 const filename = ref('')
 const errorMsg = ref('')
+const lastChangeAt = ref(Date.now())
+const lastPollErrorAt = ref(null)
 let intervalId = null
+const POLL_INTERVAL_MS = 5000
+const STALE_AFTER_MS = 2 * 60 * 1000
+
+const errorSummary = computed(() => {
+  if (!errorMsg.value) {
+    return 'Подробности ошибки не получены. Проверьте логи backend.'
+  }
+
+  const runtimeLine = errorMsg.value
+    .split('\n')
+    .map((line) => line.trim())
+    .reverse()
+    .find((line) => line && !line.startsWith('File "') && !line.startsWith('Traceback'))
+
+  return runtimeLine || 'Обработка завершилась с ошибкой. Проверьте технические детали.'
+})
+
+const staleNotice = computed(() => {
+  if (!['pending', 'transcribing', 'analyzing'].includes(status.value)) {
+    return ''
+  }
+
+  const staleForMs = Date.now() - lastChangeAt.value
+  if (staleForMs < STALE_AFTER_MS && !lastPollErrorAt.value) {
+    return ''
+  }
+
+  const staleMinutes = Math.max(1, Math.floor(staleForMs / 60000))
+  if (lastPollErrorAt.value) {
+    return `Нет ответа от backend. Последнее изменение было ${staleMinutes} мин. назад.`
+  }
+
+  return `Прогресс не менялся ${staleMinutes} мин. Проверьте логи backend.`
+})
 
 const steps = computed(() => {
   const s = status.value
@@ -88,9 +129,14 @@ async function poll() {
   try {
     const resp = await getStatus(jobId)
     const data = resp.data
+    if (data.status !== status.value || data.progress !== progress.value) {
+      lastChangeAt.value = Date.now()
+    }
     status.value = data.status
     progress.value = data.progress
+    filename.value = data.filename || ''
     errorMsg.value = data.error_msg || ''
+    lastPollErrorAt.value = null
 
     if (data.status === 'done') {
       clearInterval(intervalId)
@@ -99,13 +145,14 @@ async function poll() {
       clearInterval(intervalId)
     }
   } catch {
+    lastPollErrorAt.value = Date.now()
     // retry next tick
   }
 }
 
 onMounted(() => {
   poll()
-  intervalId = setInterval(poll, 30000)
+  intervalId = setInterval(poll, POLL_INTERVAL_MS)
 })
 
 onUnmounted(() => {
@@ -231,6 +278,13 @@ onUnmounted(() => {
   text-align: right;
 }
 
+.stale-notice {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
 .spinner {
   display: inline-block;
   width: 18px;
@@ -256,6 +310,25 @@ onUnmounted(() => {
 .error-block__title {
   font-weight: 600;
   color: var(--error);
+  margin-bottom: 8px;
+}
+
+.error-block__summary {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.error-block__details {
+  margin-bottom: 16px;
+}
+
+.error-block__details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
   margin-bottom: 8px;
 }
 

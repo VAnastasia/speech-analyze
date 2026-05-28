@@ -15,7 +15,7 @@ export function uploadFile(file, onProgress) {
   })
 }
 
-export const getStatus = (jobId) => api.get(`/status/${jobId}`)
+export const getStatus = (jobId) => api.get(`/status/${jobId}`, { timeout: 10000 })
 export const getResult = (jobId) => api.get(`/result/${jobId}`)
 export const getHistory = () => api.get('/history')
 export const getModels = () => api.get('/models')

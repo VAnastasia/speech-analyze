@@ -9,6 +9,7 @@ class UploadResponse(BaseModel):
 
 class StatusResponse(BaseModel):
     job_id: int
+    filename: str
     status: str
     progress: int
     error_msg: Optional[str] = None

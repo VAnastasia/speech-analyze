@@ -66,6 +66,16 @@ docker-compose up --build frontend
 | `DEFAULT_LANGUAGE` | `ru` | Язык транскрипции (`ru`, `en`, `auto`) |
 | `DATABASE_URL` | `postgresql://postgres:postgres@db:5432/meetinglens` | Строка подключения к PostgreSQL |
 | `MAX_FILE_SIZE_MB` | `500` | Максимальный размер загружаемого файла |
+| `TRANSCRIPTION_CHUNK_DURATION_SEC` | `300` | Длина чанка для транскрипции больших файлов |
+| `FFMPEG_TIMEOUT_SEC` | `600` | Таймаут `ffprobe`/`ffmpeg` при подготовке аудио |
+| `OPENROUTER_STT_TIMEOUT_SEC` | `300` | Таймаут запроса к OpenRouter STT |
+| `LOG_LEVEL` | `INFO` | Уровень логирования backend |
+
+Ошибки обработки видны на экране прогресса. Технические детали и ход обработки больших файлов можно смотреть в логах backend:
+
+```bash
+docker-compose logs -f backend
+```
 
 ## Поддерживаемые форматы
 

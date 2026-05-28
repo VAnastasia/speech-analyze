@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 import uuid
@@ -23,6 +24,9 @@ from schemas import (
     UploadResponse,
 )
 
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger(__name__)
+
 MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE_MB", "500")) * 1024 * 1024
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 
@@ -42,12 +46,35 @@ ALLOWED_EXTENSIONS = {".mp4", ".mp3", ".wav", ".m4a", ".ogg"}
 
 _models_cache: dict = {"data": None, "ts": 0}
 MODELS_CACHE_TTL = 300
+ACTIVE_STATUSES = {"pending", "transcribing", "analyzing"}
+
+
+def _mark_interrupted_jobs():
+    db = SessionLocal()
+    try:
+        interrupted = (
+            db.query(Meeting)
+            .filter(Meeting.status.in_(ACTIVE_STATUSES))
+            .update(
+                {
+                    "status": "error",
+                    "error_msg": "Job was interrupted by backend restart before it could finish.",
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        if interrupted:
+            logger.warning("Marked interrupted jobs as error: count=%s", interrupted)
+    finally:
+        db.close()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     os.makedirs("uploads", exist_ok=True)
+    _mark_interrupted_jobs()
     yield
 
 
@@ -72,6 +99,11 @@ async def upload_file(
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
 
+    logger.info(
+        "Upload started: filename=%s content_type=%s",
+        file.filename,
+        file.content_type,
+    )
     safe_name = f"{uuid.uuid4()}{ext}"
     file_path = os.path.join("uploads", safe_name)
     size = 0
@@ -85,6 +117,12 @@ async def upload_file(
             if size > MAX_FILE_SIZE:
                 await out.close()
                 os.remove(file_path)
+                logger.warning(
+                    "Upload rejected because file is too large: filename=%s size_mb=%.2f limit_mb=%.2f",
+                    file.filename,
+                    size / 1024 / 1024,
+                    MAX_FILE_SIZE / 1024 / 1024,
+                )
                 raise HTTPException(status_code=413, detail="File too large")
             await out.write(chunk)
 
@@ -95,6 +133,13 @@ async def upload_file(
 
     settings = get_settings()
     background_tasks.add_task(process_meeting, meeting.id, file_path, settings)
+    logger.info(
+        "Upload accepted: job_id=%s filename=%s stored_path=%s size_mb=%.2f",
+        meeting.id,
+        file.filename,
+        file_path,
+        size / 1024 / 1024,
+    )
 
     return UploadResponse(job_id=meeting.id)
 
@@ -106,6 +151,7 @@ def get_status(job_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Job not found")
     return StatusResponse(
         job_id=meeting.id,
+        filename=meeting.filename,
         status=meeting.status,
         progress=meeting.progress,
         error_msg=meeting.error_msg,
